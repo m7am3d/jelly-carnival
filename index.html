@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jelly Carnival</title>
+<meta name="claude:search" content="A 3D paint-splashing game for children played with the webcam. A red cross follows your hand and closing your hand fires a ball of paint from a toy blaster at laughing jelly monsters that pop out of barrels, stalls and clouds on a floating carnival island. Automatic firing for small children, 60 second rounds, one to five players taking turns, three speeds, also playable with a mouse. Similar to carnival shooting galleries and light-gun games, without any violence.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Titan+One&family=Figtree:wght@500;600;700&display=swap">
+<style>
+:root{color-scheme:dark;--red:#4b2a8c;--deep:#351a6b;--sun:#ffd21a;--ink:#2a1257;--paper:#fff8f0;--hot:#ff1f2d}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+html,body{height:100%}body{margin:0;overflow:hidden;background:#8fd3e6;color:var(--paper);font:500 16px/1.45 Figtree,"Helvetica Neue",Arial,sans-serif}
+#view{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+button{font:inherit;font-weight:700;color:inherit;border:0;border-radius:12px;min-height:46px;padding:0 18px;cursor:pointer;background:none}
+button:focus-visible{outline:3px solid var(--sun);outline-offset:2px}button:disabled{opacity:.6;cursor:wait}
+.main{background:var(--sun);color:var(--ink)}.main:hover{background:#ffd260}.ghost{background:#fff8f024}.ghost:hover{background:#fff8f03b}
+.panel{position:fixed;left:max(4vw,16px);bottom:max(4vh,16px);width:min(390px,calc(100vw - 32px));max-height:calc(100% - 32px);overflow:auto;padding:26px;background:var(--red);border-radius:22px}
+h1,h2,#score b,#callA,#coachA,#endScore{font-family:"Titan One",Figtree,sans-serif;font-weight:400}
+h1,h2{margin:0;line-height:1.03;text-wrap:balance}h1{font-size:39px;white-space:nowrap}h2{font-size:34px}
+.panel p{margin:12px 0 0}fieldset{border:0;margin:14px 0 0;padding:0;display:flex;align-items:center;gap:12px}legend{float:left;width:58px;padding:0}
+.seg{flex:1;display:flex;background:var(--deep);border-radius:13px;padding:3px}.seg button{flex:1;min-height:44px;padding:0 6px;border-radius:10px;color:#d9ccf5}.seg .macs{flex:2 0 auto;white-space:nowrap}.seg button[aria-pressed=true]{background:var(--paper);color:var(--ink)}
+details{margin-top:12px;background:var(--deep);border-radius:13px;padding:0 14px}summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center;justify-content:space-between}summary::after{content:'+';font-size:22px}details[open] summary::after{content:'–'}summary:focus-visible{outline:3px solid var(--sun);border-radius:10px}dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:8px 14px;font-size:14px}dt{font-weight:700;color:var(--sun)}dd{margin:0}details p{margin:10px 0 14px;font-size:14px}
+.go{display:grid;gap:8px;margin-top:16px}#note:empty{display:none}.fine{font-size:14px}
+#score{position:fixed;left:max(2.4vw,14px);top:max(2vw,12px);display:none;font-variant-numeric:tabular-nums;text-shadow:0 2px 14px #1d0b45a6,0 1px 2px #1d0b458c}.playing #score{display:block}
+#score b{display:inline-block;font-size:clamp(56px,7.4vw,100px);line-height:.95}#score sup{font:400 .42em 'Titan One',Figtree,sans-serif;vertical-align:top;position:relative;top:.25em}#score b.up{animation:pop .35s}@keyframes pop{40%{transform:scale(1.25)}}#score span{display:block;font-weight:700;font-size:18px}
+#rank{list-style:none;margin:16px 0 0;padding:0}#rank li{display:grid;grid-template-columns:28px auto 1fr;gap:8px;padding:10px 0;border-top:1px solid #fff8f033;font-weight:700;font-variant-numeric:tabular-nums}#rank li span:last-child{text-align:right;font-weight:500}#rank li:first-child{color:var(--sun)}
+#tools{position:fixed;right:max(2.4vw,14px);top:max(2vw,14px);display:none;gap:8px}#tools button,#full{background:#351a6bd9}#tools button:hover,#full:hover{background:var(--deep)}.playing #tools,.ready #tools{display:flex}
+#full{position:fixed;right:max(2.4vw,14px);bottom:max(2vw,14px)}
+#pip{position:fixed;left:max(2.4vw,14px);bottom:max(2vw,14px);width:clamp(150px,20vw,280px);display:none;border-radius:16px;overflow:hidden;background:var(--deep)}
+#cam{display:block;width:100%}.cam.playing #pip,.cam.ready #pip{display:block}.ready #pip{width:clamp(170px,30vw,400px)}
+#engine{padding:8px 12px 11px;font-size:14px;line-height:1.3}#engine p{margin:0;display:flex;justify-content:space-between;gap:8px;font-variant-numeric:tabular-nums}
+
+#call,#coach{position:fixed;left:50%;transform:translateX(-50%);text-align:center;width:min(640px,calc(100vw - 32px));pointer-events:none;text-shadow:0 2px 18px #1d0b45b3,0 1px 2px #1d0b4599}
+#call{top:29%;opacity:0;transition:opacity .15s}#call.on{opacity:1}#callA,#coachA{font-size:clamp(34px,5.4vw,64px);line-height:1}#callB,#coachB{margin-top:8px;font-size:18px;font-weight:700}#coach{top:max(9%,76px);width:max-content;max-width:min(860px,calc(100vw - 32px));padding:16px 26px 18px;border-radius:22px;background:#4b2a8ceb;text-shadow:none}#coachA{font-size:clamp(28px,4vw,48px)}
+#endScore{font-size:80px;line-height:1;margin-top:14px;color:var(--sun)}#who{flex:1;display:flex;align-items:center;gap:6px;background:var(--deep);border-radius:13px;padding:3px}#who button{min-height:44px;width:44px;padding:0;font-size:22px}#who button:hover{background:#fff8f024}#who b{flex:1;text-align:center}#endNote{white-space:pre-line}
+#load{position:fixed;inset:0;display:grid;place-content:center;gap:16px;background:var(--red);text-align:center;padding:16px}#load div{width:min(260px,70vw);height:8px;border-radius:8px;background:var(--deep);margin:auto;overflow:hidden}#bar{display:block;height:100%;width:4%;background:var(--sun)}
+#endScore{font-size:72px;line-height:1;margin-top:14px;color:var(--sun)}#endNote{white-space:pre-line}
+#score span{min-height:26px}
+#time{position:fixed;left:50%;top:max(2vw,12px);transform:translateX(-50%);display:none;min-width:92px;padding:2px 18px 4px;border-radius:99px;background:var(--red);font:400 34px "Titan One",Figtree,sans-serif;text-align:center;font-variant-numeric:tabular-nums}.playing #time{display:block}#time.last{background:var(--sun);color:var(--ink)}
+#stars{position:fixed;right:max(2.4vw,14px);top:max(2vw,12px);display:none;gap:4px}.playing #stars{display:flex}.star{width:44px;height:44px;fill:#351a6bb3;stroke:#fff8f0;stroke-width:2;stroke-linejoin:round}.star.on{fill:var(--sun);stroke:var(--ink)}#endStars{display:flex;gap:6px;margin-top:10px}
+#tools{top:calc(max(2vw,14px) + 58px)}
+#aim{position:fixed;left:0;top:0;width:96px;height:96px;margin:-48px 0 0 -48px;display:none;pointer-events:none;will-change:transform}.aiming #aim{display:block}#aim.lost{opacity:.35}#aim circle.ring{stroke-dasharray:264;stroke-dashoffset:264;transform:rotate(-90deg);transform-origin:50% 50%}#aim g{transition:transform .12s;transform-origin:50% 50%}#aim.on g{transform:scale(1.18)}#aim.shot g{transform:scale(.72);transition:none}
+.points{position:fixed;left:0;top:0;pointer-events:none;font:400 34px "Titan One",Figtree,sans-serif;color:var(--paper);text-shadow:0 2px 0 #2a1257,0 0 12px #2a1257b3;white-space:nowrap;animation:rise .9s ease-out forwards}.points.big{font-size:52px;color:var(--sun)}@keyframes rise{from{opacity:1;translate:-50% -40%;scale:.6}18%{scale:1.15}to{opacity:0;translate:-50% -190%;scale:1}}
+#shut{position:relative;height:10px;margin-top:7px;border-radius:5px;background:#fff8f02e;overflow:hidden}#shut i{position:absolute;inset:0;transform-origin:0 50%;transform:scaleX(0);background:var(--sun)}
+@media(max-width:700px){.panel{padding:20px;left:16px}h1{font-size:33px}.star{width:30px;height:30px}#tools button,#full{padding:0 12px;font-size:14px}#time{font-size:26px;min-width:76px}#call{top:24%}}
+@media(max-height:760px){.panel{padding:20px 24px}fieldset{margin-top:10px}.go{margin-top:12px}}
+@media(max-height:620px){.panel{padding:16px}h1{font-size:32px}fieldset{margin-top:8px}}
+@media(prefers-reduced-motion:reduce){.points{animation:fade .9s forwards}@keyframes fade{from{opacity:1;translate:-50% -80%}to{opacity:0;translate:-50% -80%}}#score b.up{animation:none}}
+</style>
+<!-- every file carries the version, so old and new copies never mix: raise it everywhere on this page with each update -->
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js","./stage.js":"./stage.js?v=1.0.0","./hands.js":"./hands.js?v=1.0.0","./play.js":"./play.js?v=1.0.0","./carnival.js":"./carnival.js?v=1.0.0","./post.js":"./post.js?v=1.0.0","./jelly.js":"./jelly.js?v=1.0.0","./blaster.js":"./blaster.js?v=1.0.0","./paint.js":"./paint.js?v=1.0.0","./assets/sounds.js":"./assets/sounds.js?v=1.0.0","./assets/music.js":"./assets/music.js?v=1.0.0"}}</script>
+</head>
+<body>
+<canvas id="view" aria-label="A carnival with jelly monsters"></canvas>
+<div id="score"><b id="total">0</b><span id="streak"></span></div>
+<div id="time"></div>
+<div id="stars" aria-hidden="true"><svg class="star" viewBox="0 0 48 48"><path d="M24 4l6 13 14 2-10 10 2.500 14L24 36.500 11.500 43 14 29 4 19l14-2z"/></svg><svg class="star" viewBox="0 0 48 48"><path d="M24 4l6 13 14 2-10 10 2.500 14L24 36.500 11.500 43 14 29 4 19l14-2z"/></svg><svg class="star" viewBox="0 0 48 48"><path d="M24 4l6 13 14 2-10 10 2.500 14L24 36.500 11.500 43 14 29 4 19l14-2z"/></svg></div>
+<div id="tools"><button id="tune">Music off</button><button id="quit">Leave</button></div>
+<svg id="aim" viewBox="0 0 96 96" aria-hidden="true"><circle class="ring" cx="48" cy="48" r="42" fill="none" stroke="#ffd21a" stroke-width="8"/><g stroke-linecap="round"><path d="M48 14v20M48 62v20M14 48h20M62 48h20" stroke="#fff" stroke-width="12"/><circle cx="48" cy="48" r="9" fill="#fff"/><path d="M48 14v20M48 62v20M14 48h20M62 48h20" stroke="#ff1f2d" stroke-width="7"/><circle cx="48" cy="48" r="6" fill="#ff1f2d"/></g></svg>
+<button id="full" hidden>Full screen</button>
+<div id="pip"><canvas id="cam" width="480" height="300" aria-label="Your camera with the tracked hand drawn on it"></canvas><div id="engine"><p><span id="found"></span><span id="rate"></span></p><div id="shut"><i></i></div></div></div>
+<div id="call" role="status"><div id="callA"></div><div id="callB"></div></div>
+<div id="coach" hidden><div id="coachA"></div><div id="coachB"></div></div>
+<section class="panel" id="menu">
+  <h1>Jelly Carnival</h1>
+  <p>Splash the jelly monsters with paint. The red + follows your hand.</p>
+  <fieldset><legend>Fire</legend><div class="seg"><button data-fire="close">Close hand</button><button data-fire="auto">Automatic</button></div></fieldset>
+  <p class="fine" id="how"></p>
+  <fieldset><legend>Players</legend><div class="seg"><button data-players="1">1</button><button data-players="2">2</button><button data-players="3">3</button><button data-players="4">4</button><button data-players="5">5</button></div></fieldset>
+  <fieldset><legend>Speed</legend><div class="seg"><button data-level="easy">Easy</button><button data-level="normal">Normal</button><button data-level="fast">Fast</button></div></fieldset>
+  <div class="go"><button class="main" id="camBtn">Play with camera</button><button class="ghost" id="keyBtn">Play with mouse</button></div>
+  <p id="note" role="status"></p>
+  <p class="fine">A round lasts 60 seconds. Video is read in this tab and never sent anywhere.</p>
+</section>
+<section class="panel" id="end" hidden><h2 id="endTitle"></h2><div id="endStars" aria-hidden="true"><svg class="star" viewBox="0 0 48 48"><path d="M24 4l6 13 14 2-10 10 2.500 14L24 36.500 11.500 43 14 29 4 19l14-2z"/></svg><svg class="star" viewBox="0 0 48 48"><path d="M24 4l6 13 14 2-10 10 2.500 14L24 36.500 11.500 43 14 29 4 19l14-2z"/></svg><svg class="star" viewBox="0 0 48 48"><path d="M24 4l6 13 14 2-10 10 2.500 14L24 36.500 11.500 43 14 29 4 19l14-2z"/></svg></div><div id="endScore"></div><ol id="rank" hidden></ol><p id="endNote"></p><div class="go"><button class="main" id="again">Play again</button><button class="ghost" id="back">Back to start</button></div></section>
+<div id="load"><h2 id="loadA">Opening the carnival</h2><div><span id="bar"></span></div></div>
+<script>
+// a part that arrives damaged or out of date can stay in the browser's cache: fetch every part anew and start over, twice at most
+async function mend(text) {
+  const say = t => { document.getElementById('load').hidden = false; document.getElementById('loadA').textContent = t; }; let n = 9; try { n = +sessionStorage.getItem('jelly-mend') || 0; sessionStorage.setItem('jelly-mend', n + 1); } catch {}
+  if (n >= 2) return say(text); say('Fetching a missing part');
+  const parts = Object.values(JSON.parse(document.querySelector('script[type=importmap]').textContent).imports).filter(u => u[0] === '.' && !u.includes('assets'));
+  await Promise.all([...parts, document.querySelector('script[type=module]').src].map(u => fetch(u, { cache: 'reload' }).then(r => r.text()).catch(() => {}))); location.reload();
+}
+addEventListener('error', () => { if (!window.jelly) mend('Part of the game did not load. Reload the page.'); }); // damaged code counts as an error of the page, not of the script tag
+</script>
+<script type="module" src="game.js?v=1.0.0" onerror="mend('Part of the game did not load. Reload the page.')"></script>
+</body>
+</html>
