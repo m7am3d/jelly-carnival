@@ -3,7 +3,15 @@ import * as THREE from 'three';
 
 const { sin, cos, PI, min, max, abs, random, exp, hypot, sqrt, sign, tan, atan2, asin } = Math, TAU = PI * 2;
 const rand = (a, b) => a + random() * (b - a), clamp = (v, a, b) => min(b, max(a, v)), mix = (a, b, k) => a + (b - a) * k, smooth = (a, b, v) => { v = clamp((v - a) / (b - a), 0, 1); return v * v * (3 - 2 * v); };
-const WHITE = '#f6f3ee', ORANGE = '#ff7a12', TEAL = '#12b5bd', NOSE = -0.285, TIP = NOSE - 0.11, TANK = [0, 0.112, 0.022], TANK_R = [0.060, 0.056, 0.104];
+const WHITE = '#f6f3ee', TRIMS = { sun: ['#ff7a12', '#12b5bd'], violet: ['#7d2cff', '#8fe010'] }, NOSE = -0.285, TIP = NOSE - 0.11, TANK = [0, 0.112, 0.022], TANK_R = [0.060, 0.056, 0.104];
+
+/* ---------- the light of the place (the same for every blaster) ---------- */
+const uSky = { value: new THREE.Color(1, 1, 1) }, uWin = { value: new THREE.Vector2(0.10, 0.34) }, FULL = 4.1, SUNNY = '#ffe3b4'; // what the plastic mirrors; the last two are the carnival's sun, for which everything here is tuned
+export function setLight({ dir, colour, strength } = {}) {
+  if (dir) { const [x, y, z] = dir.isVector3 ? dir.toArray() : dir, l = hypot(x, y, z) || 1; uWin.value.set(x / l * 0.45, z / l * 1.15).divideScalar(1.15 + y / l); }
+  const c = new THREE.Color(colour ?? SUNNY), w = new THREE.Color(SUNNY); c.setRGB(c.r / w.r, c.g / w.g, c.b / w.b); const m = max(c.r, c.g, c.b, 1e-3), k = clamp(0.45 + 0.55 * (strength ?? FULL) / FULL, 0.45, 1.15); uSky.value.setRGB(...[c.r, c.g, c.b].map(v => (0.45 + 0.55 * v / m) * k));
+}
+const HUES = `vec3 hue(float h){const vec3 K[6]=vec3[6](${['#ff4d9d', '#ff8420', '#ffd21a', '#58d532', '#29b6ff', '#a55bff'].map(c => { const v = new THREE.Color(c); return `vec3(${[v.r, v.g, v.b].map(x => (x ** 1.35).toFixed(4))})`; })});h=fract(h)*6.;int i=int(h)%6;return mix(K[i],K[(i+1)%6],smoothstep(.25,.75,fract(h)));}\n`;
 
 /* ---------- building ---------- */
 function rounded(points, f) { // a line of [z, r] with its corners turned into small arcs of size f (or a third value per point)
@@ -28,11 +36,12 @@ function loft(sections, e = 2.6, nu = 40) { // sections [z, x, y, rx, ry], smoot
 
 const GLOSS = `{ // plastic: soft windows of light and a bright rim
   vec3 eye=normalize(vViewPosition);float rim=pow(1.-max(dot(eye,normal),0.),3.);vec3 r=(vec4(reflect(-eye,normal),0.)*viewMatrix).xyz;
-  vec2 w=r.xz/(1.15+r.y)-vec2(.10,.34);float box=smoothstep(.24,.12,max(abs(w.x)*.8,abs(w.y)*1.35));float up=normal.y*.5+.5;
-  totalEmissiveRadiance+=diffuseColor.rgb*(.10+.10*up+rim*.25)+vec3(1.,.98,.95)*(box*mix(.55,1.5,vWet)+rim*.16);}`;
+  vec2 w=r.xz/(1.15+r.y)-uWin;float box=smoothstep(.24,.12,max(abs(w.x)*.8,abs(w.y)*1.35));float up=normal.y*.5+.5;
+  totalEmissiveRadiance+=diffuseColor.rgb*(.10+.10*up+rim*.25)+uSky*vec3(1.,.98,.95)*(box*mix(.55,1.5,vWet)+rim*.16);if(uRain*vNose>0.)totalEmissiveRadiance+=diffuseColor.rgb*uRain*(.18+.5*rim);}`;
 const TONE = '\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n';
 
-function buildShell() {
+function buildShell(trim) {
+  const [ORANGE, TEAL] = TRIMS[trim] ?? TRIMS.sun; // named after the first blaster's colours
   const parts = [], add = (g, colour, move, wet = 0, nose = 0) => { faceOut(g, wet); if (move) g.applyMatrix4(move); parts.push({ g, c: new THREE.Color(colour), wet, nose }); };
   const M = (x, y, z, rx = 0, ry = 0, rz = 0) => new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, rz)).setPosition(x, y, z);
   add(lathe([[-0.338, 0.030], [-0.348, 0.060], [-0.392, 0.069, 0.016], [-0.404, 0.052, 0.010], [-0.400, 0.037, 0.006], [-0.360, 0.031]], 0.012, 56), ORANGE, null, 0, 1); // the lip
@@ -64,78 +73,84 @@ function buildShell() {
 
 const TANK_V = 'uniform float uFat;varying vec3 vP,vN,vE;void main(){vec3 p=position*uFat;vP=p;vN=normalMatrix*normal;vec4 c=modelViewMatrix*vec4(p,1.);vE=c.xyz;gl_Position=projectionMatrix*c;}';
 // the paint in the tank: cut off at a plane that tilts and ripples; what is seen of the far wall below the plane is the surface seen from above
-const LIQUID_F = `uniform highp mat4 projectionMatrix,modelViewMatrix;uniform vec3 uPaint,uUp,uEye;uniform float uLevel,uTime,uWave;varying vec3 vP,vN,vE;
+const LIQUID_F = `${HUES}uniform highp mat4 projectionMatrix,modelViewMatrix;uniform vec3 uPaint,uUp,uEye,uSky;uniform float uRain,uLevel,uTime,uWave;varying vec3 vP,vN,vE;
 float hs(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float top(vec3 p){return dot(p,uUp)-uLevel-uWave*(sin(p.z*70.-uTime*17.)*.55+sin(p.x*95.+uTime*21.)*.45)*.007-.0009*sin(p.z*60.+uTime*2.6);}
-void main(){gl_FragDepth=gl_FragCoord.z;vec3 n=normalize(vN),e=normalize(-vE),c=uPaint*.86;float d=top(vP);if(d>0.)discard;
-  if(gl_FrontFacing){float dep=clamp(-d/.075,0.,1.),face=max(dot(n,e),0.);c*=mix(1.12,.84,dep)*(.72+.38*face);c+=uPaint*uPaint*.35*pow(1.-face,2.);
-    float line=smoothstep(.0055,.001,-d);c=mix(c,mix(uPaint,vec3(1.),.45)*1.25,line*.75);
+vec3 pal(vec3 p){return uRain<.01?uPaint:mix(uPaint,hue(p.z*5.5+.13*sin(p.y*46.+uTime*1.5+p.z*20.)+.12*sin(p.x*52.-uTime*1.9)-uTime*.16),uRain);}
+void main(){vec3 P=pal(vP);gl_FragDepth=gl_FragCoord.z;vec3 n=normalize(vN),e=normalize(-vE),c=P*1.08;float d=top(vP);if(d>0.)discard;
+  if(gl_FrontFacing){float dep=clamp(-d/.075,0.,1.),face=max(dot(n,e),0.);c*=mix(1.12,.84,dep)*(.72+.38*face);c+=P*P*.35*pow(1.-face,2.);
+    float line=smoothstep(.0055,.001,-d);c=mix(c,mix(P,vec3(1.),.45)*1.25,line*.75);
     for(int L=0;L<2;L++){float s=L==0?62.:104.;vec2 u=vec2(vP.z+vP.x*.35,vP.y-uTime*(L==0?.0125:.019))*s,g=floor(u),f=fract(u)-.5;float h=hs(g+float(L)*7.);if(h>.74){vec2 o=(vec2(hs(g+3.),hs(g+5.))-.5)*.42;o.x+=.05*sin(uTime*3.+h*40.);float r=length(f-o),R=.10+.19*hs(g+9.);
-      float keep=smoothstep(.003,.010,-d);c=mix(c,mix(uPaint,vec3(1.),.22)*1.12,(smoothstep(R,R*.86,r)*.38+smoothstep(R*.24,.0,abs(r-R*.84))*.4)*keep);c+=vec3(.55)*smoothstep(R*.34,R*.12,length(f-o-vec2(R*.34,R*.36)))*keep;}}
+      float keep=smoothstep(.003,.010,-d);c=mix(c,mix(P,vec3(1.),.22)*1.12,(smoothstep(R,R*.86,r)*.38+smoothstep(R*.24,.0,abs(r-R*.84))*.4)*keep);c+=vec3(.55)*smoothstep(R*.34,R*.12,length(f-o-vec2(R*.34,R*.36)))*keep;}}
     c+=vec3(1.,.98,.9)*.25*smoothstep(.90,.99,dot(n,normalize(vec3(-.35,.35,.85))));
-  }else{vec3 ray=normalize(vP-uEye);float w=1./max(-dot(ray,uUp),.05);vec3 s=vP+ray*(dot(vP,uUp)-uLevel)*w;s+=ray*top(s)*w;vec3 m=pow(abs(s)/vec3(${TANK_R.map(r => (r * 0.95).toFixed(5))}),vec3(2.5));if(m.x+m.y+m.z<1.02){vec4 z=projectionMatrix*modelViewMatrix*vec4(s,1.);gl_FragDepth=z.z/z.w*.5+.5;}float r=sin(s.z*70.-uTime*17.)*uWave+.25*sin(s.z*60.+uTime*2.6),x=sin(s.x*95.+uTime*21.)*uWave;
-    c=mix(uPaint,vec3(1.),.16)*(1.02+.16*r+.1*x);c+=vec3(1.)*smoothstep(.55,1.,sin(s.z*40.+s.x*18.+r*1.5))*.10;c*=1.-.25*smoothstep(.012,0.,-d);}
-  gl_FragColor=vec4(c,1.);${TONE}}`;
-const GLASS_F = `varying vec3 vP,vN,vE;void main(){vec3 n=normalize(vN),e=normalize(-vE);float f=pow(1.-max(dot(n,e),0.),2.6);vec3 r=reflect(-e,n);
+  }else{vec3 ray=normalize(vP-uEye);float w=1./max(-dot(ray,uUp),.05);vec3 s=vP+ray*(dot(vP,uUp)-uLevel)*w;s+=ray*top(s)*w;P=pal(s);vec3 m=pow(abs(s)/vec3(${TANK_R.map(r => (r * 0.95).toFixed(5))}),vec3(2.5));if(m.x+m.y+m.z<1.02){vec4 z=projectionMatrix*modelViewMatrix*vec4(s,1.);gl_FragDepth=z.z/z.w*.5+.5;}float r=sin(s.z*70.-uTime*17.)*uWave+.25*sin(s.z*60.+uTime*2.6),x=sin(s.x*95.+uTime*21.)*uWave;
+    c=mix(P,vec3(1.),.16)*(1.02+.16*r+.1*x);c+=vec3(1.)*smoothstep(.55,1.,sin(s.z*40.+s.x*18.+r*1.5))*.10;c*=1.-.25*smoothstep(.012,0.,-d);}
+  c=max(mix(vec3(dot(c,vec3(.3,.6,.1))),c,1.2),0.)*mix(vec3(1.),uSky,.6);gl_FragColor=vec4(c,1.);${TONE}}`;
+const GLASS_F = `uniform vec3 uSky;varying vec3 vP,vN,vE;void main(){vec3 n=normalize(vN),e=normalize(-vE);float f=pow(1.-max(dot(n,e),0.),2.6);vec3 r=reflect(-e,n);
   float win=smoothstep(.30,.16,max(abs(r.x+.30)*1.15,abs(r.y-.62)*2.2)),win2=smoothstep(.12,.05,max(abs(r.x-.18),abs(r.y-.66)*1.8)),low=smoothstep(.10,.0,abs(r.y+.55))*smoothstep(.75,.2,abs(r.x));
-  float a=clamp(f*.46+win*.62+win2*.5+low*.14+.045,0.,.92);vec3 c=mix(vec3(.80,.93,1.),vec3(1.12),clamp(win+win2,0.,1.));gl_FragColor=vec4(c,1.);${TONE}gl_FragColor=vec4(gl_FragColor.rgb*a,a);}`;
-const PUFF_V = `uniform float uTime;attribute vec4 i0,i1,i2;varying vec2 q;varying vec3 vM;void main(){float t=uTime-i0.w,k=t/i1.w;if(t<0.||k>=1.){gl_Position=vec4(2.,2.,2.,1.);return;}
+  float a=clamp(f*.46+win*.62+win2*.5+low*.14+.045,0.,.92);vec3 c=mix(vec3(.80,.93,1.),vec3(1.12),clamp(win+win2,0.,1.))*uSky;gl_FragColor=vec4(c,1.);${TONE}gl_FragColor=vec4(gl_FragColor.rgb*a,a);}`;
+const PUFF_V = `uniform float uTime;attribute vec4 i0,i1,i2;varying vec2 q;varying vec3 vM;varying float vHue;void main(){vHue=i2.w;float t=uTime-i0.w,k=t/i1.w;if(t<0.||k>=1.){gl_Position=vec4(2.,2.,2.,1.);return;}
   bool fog=i2.y>.5;float d=fog?7.:2.5,u=(1.-exp(-d*t))/d;vec3 p=i0.xyz+i1.xyz*u;if(!fog)p.y-=2.2*t*t;vec4 c=modelViewMatrix*vec4(p,1.);float s=fog?i2.x*(.4+1.3*sqrt(k)):i2.x*(1.-k*k);q=position.xy*2.;c.xy+=q*s;vM=vec3(k,i2.y,i2.z);gl_Position=projectionMatrix*c;}`;
-const PUFF_F = `uniform vec3 uPaint;varying vec2 q;varying vec3 vM;void main(){float r=dot(q,q);if(r>1.)discard;vec3 c;float a;
-  if(vM.y>.5){a=pow(1.-r,1.7)*(1.-vM.x)*(1.-vM.x)*.42*(.8+.2*sin(q.x*5.+vM.z*30.)*sin(q.y*5.));c=mix(uPaint,vec3(1.),.3)*(1.05+.2*q.y);}
-  else{vec3 n=vec3(q,sqrt(1.-r));a=smoothstep(1.,.8,r);c=uPaint*(.62+.5*max(dot(n,normalize(vec3(.4,.8,.5))),0.))+smoothstep(.93,.97,dot(n,normalize(vec3(.3,.6,.75))));}
-  gl_FragColor=vec4(c,1.);${TONE}gl_FragColor=vec4(gl_FragColor.rgb*a,a);}`;
+const PUFF_F = `${HUES}uniform vec3 uPaint,uSky;varying vec2 q;varying vec3 vM;varying float vHue;void main(){vec3 P=vHue>0.?hue(vHue):uPaint;float r=dot(q,q);if(r>1.)discard;vec3 c;float a;
+  if(vM.y>.5){a=pow(1.-r,1.7)*(1.-vM.x)*(1.-vM.x)*.42*(.8+.2*sin(q.x*5.+vM.z*30.)*sin(q.y*5.));c=mix(P,vec3(1.),.3)*(1.05+.2*q.y);}
+  else{vec3 n=vec3(q,sqrt(1.-r));a=smoothstep(1.,.8,r);c=P*(.62+.5*max(dot(n,normalize(vec3(.4,.8,.5))),0.))+smoothstep(.93,.97,dot(n,normalize(vec3(.3,.6,.75))));}
+  gl_FragColor=vec4(c*mix(vec3(1.),uSky,.6),1.);${TONE}gl_FragColor=vec4(gl_FragColor.rgb*a,a);}`;
+
+const HALO_V = 'varying vec2 q;uniform float uSize;void main(){q=position.xy*2.;vec4 c=modelViewMatrix*vec4(0.,0.,0.,1.);c.xy+=q*uSize;gl_Position=projectionMatrix*c;}';
+const HALO_F = `${HUES}varying vec2 q;uniform float uRain,uTime;void main(){float r=length(q),x=max(1.-r,0.),a=x*sqrt(x)*uRain;vec3 c=hue(atan(q.y,q.x)/6.2832+uTime*.22);gl_FragColor=vec4(c*1.3+.25*x,1.);${TONE}gl_FragColor=vec4(gl_FragColor.rgb*a,0.);}`; // light around the nose while the rainbow lasts
 
 /* ---------- the blaster ---------- */
 // Its highest points, and how far below the horizon of the view they have to stay (metres down per metre ahead), so that no jelly is ever hidden behind it
 const TOPS = [[0, 0.07, -0.395], [0.05, 0.05, -0.395], [-0.05, 0.05, -0.395], [0.069, 0, -0.385], [-0.069, 0, -0.385], [0, 0.072, -0.355], [0, 0.074, -0.10], [0, 0.166, -0.05], [0, 0.169, 0.02], [0.045, 0.155, -0.04], [-0.045, 0.155, -0.04], [0.045, 0.155, 0.08], [-0.045, 0.155, 0.08], [0, 0.172, 0.07], [0.025, 0.170, 0.09], [-0.025, 0.170, 0.09], [0, 0.160, 0.125], [0, 0.077, 0.14], [0, 0.072, 0.35], [0.07, 0, 0.35], [-0.07, 0, 0.35]].map(p => new THREE.Vector3(...p)), SIGHT = 0.150;
 
-export function makeBlaster({ renderer, calm = false } = {}) {
+export function makeBlaster({ renderer, calm = false, side = 'right', trim = 'sun' } = {}) {
+  const hand = side === 'left' ? -1 : 1;
   const group = new THREE.Group(), gun = new THREE.Group(); group.name = 'blaster'; gun.rotation.order = 'YXZ'; gun.scale.setScalar(0.74); group.add(gun);
-  const uPaint = { value: new THREE.Color(1, 0.47, 0.004) }, uNose = { value: new THREE.Vector2(1, 1) }, uTime = { value: 0 }, wish = uPaint.value.clone();
+  const uPaint = { value: new THREE.Color(1, 0.47, 0.004) }, uNose = { value: new THREE.Vector2(1, 1) }, uTime = { value: 0 }, uRain = { value: 0 }, wish = uPaint.value.clone();
   const shellMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.34 }); shellMaterial.customProgramCacheKey = () => 'toy blaster';
-  shellMaterial.onBeforeCompile = s => { Object.assign(s.uniforms, { uPaint, uNose });
-    s.vertexShader = 'attribute vec2 extra;uniform vec2 uNose;varying float vWet;\n' + s.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed=position;vWet=extra.x;if(extra.y>.5){transformed.xy*=uNose.x;transformed.z=-.285+(transformed.z+.285)*uNose.y;}');
-    s.fragmentShader = 'uniform vec3 uPaint;varying float vWet;\n' + s.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb=mix(diffuseColor.rgb,uPaint,vWet);').replace('#include <emissivemap_fragment>', GLOSS); };
-  const shell = new THREE.Mesh(buildShell(), shellMaterial);
+  shellMaterial.onBeforeCompile = s => { Object.assign(s.uniforms, { uPaint, uNose, uTime, uRain, uSky, uWin });
+    s.vertexShader = 'attribute vec2 extra;uniform vec2 uNose;varying float vWet,vNose,vAng;\n' + s.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed=position;vWet=extra.x;vNose=extra.y;vAng=position.z*2.5+.12*sin(atan(position.y,position.x)*2.);if(extra.y>.5){transformed.xy*=uNose.x;transformed.z=-.285+(transformed.z+.285)*uNose.y;}');
+    s.fragmentShader = HUES + 'uniform vec3 uPaint,uSky;uniform vec2 uWin;uniform float uRain,uTime;varying float vWet,vNose,vAng;\n' + s.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb=mix(diffuseColor.rgb,uPaint,vWet);if(uRain*vNose>0.)diffuseColor.rgb=mix(diffuseColor.rgb,hue(vAng+uTime*mix(.22,.5,vWet)),uRain*.9);').replace('#include <emissivemap_fragment>', GLOSS); };
+  const shell = new THREE.Mesh(buildShell(trim), shellMaterial);
   const tankShape = pillow(...TANK_R, 2.5, 48, 32), glue = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, transparent: true, depthWrite: false };
-  const U = { uPaint, uTime, uUp: { value: new THREE.Vector3(0, 1, 0) }, uEye: { value: new THREE.Vector3() }, uLevel: { value: 0 }, uWave: { value: 0 }, uFat: { value: 0.95 } };
-  const liquid = new THREE.Mesh(tankShape, new THREE.ShaderMaterial({ uniforms: U, vertexShader: TANK_V, fragmentShader: LIQUID_F, side: THREE.DoubleSide })), glass = new THREE.Mesh(tankShape, new THREE.ShaderMaterial({ uniforms: { uFat: { value: 1 } }, vertexShader: TANK_V, fragmentShader: GLASS_F, ...glue }));
+  const U = { uPaint, uTime, uRain, uSky, uUp: { value: new THREE.Vector3(0, 1, 0) }, uEye: { value: new THREE.Vector3() }, uLevel: { value: 0 }, uWave: { value: 0 }, uFat: { value: 0.95 } };
+  const liquid = new THREE.Mesh(tankShape, new THREE.ShaderMaterial({ uniforms: U, vertexShader: TANK_V, fragmentShader: LIQUID_F, side: THREE.DoubleSide })), glass = new THREE.Mesh(tankShape, new THREE.ShaderMaterial({ uniforms: { uFat: { value: 1 }, uSky }, vertexShader: TANK_V, fragmentShader: GLASS_F, ...glue }));
   liquid.position.set(...TANK); glass.position.set(...TANK); glass.renderOrder = 20; gun.add(shell, liquid, glass);
 
   const COUNT = 48, FL = 12, data = new Float32Array(COUNT * FL).fill(-1e3), buffer = new THREE.InstancedInterleavedBuffer(data, FL).setUsage(THREE.DynamicDrawUsage), pg = new THREE.InstancedBufferGeometry(), quad = new THREE.PlaneGeometry(1, 1);
   pg.index = quad.index; pg.setAttribute('position', quad.attributes.position); for (let i = 0; i < 3; i++) pg.setAttribute('i' + i, new THREE.InterleavedBufferAttribute(buffer, 4, i * 4)); pg.instanceCount = COUNT;
-  const puff = new THREE.Mesh(pg, new THREE.ShaderMaterial({ uniforms: { uPaint, uTime }, vertexShader: PUFF_V, fragmentShader: PUFF_F, ...glue })); puff.renderOrder = 21; puff.visible = false; group.add(puff); let nextPuff = 0, puffUntil = 0;
-  for (const m of [shell, liquid, glass, puff]) m.frustumCulled = false;
+  const puff = new THREE.Mesh(pg, new THREE.ShaderMaterial({ uniforms: { uPaint, uTime, uSky }, vertexShader: PUFF_V, fragmentShader: PUFF_F, ...glue })); puff.renderOrder = 21; puff.visible = false; group.add(puff); let nextPuff = 0, puffUntil = 0;
+  const uSize = { value: 0.13 }, halo = new THREE.Mesh(quad, new THREE.ShaderMaterial({ uniforms: { uRain, uTime, uSize }, vertexShader: HALO_V, fragmentShader: HALO_F, ...glue })); halo.position.z = TIP; halo.renderOrder = 19; halo.visible = false; gun.add(halo);
+  for (const m of [shell, liquid, glass, puff, halo]) m.frustumCulled = false;
 
-  let now = 0, yaw = 0, pitch = 0, yawV = 0, pitchV = 0, kick = 0, kickV = 0, nose = 0, noseV = 0, tiltX = 0, tiltXV = 0, tiltZ = 0, tiltZV = 0, wave = 0, full = 1, fullTo = 1, gulp = 0, dip = 0, first = true;
+  let now = 0, yaw = 0, pitch = 0, yawV = 0, pitchV = 0, kick = 0, kickV = 0, nose = 0, noseV = 0, tiltX = 0, tiltXV = 0, tiltZ = 0, tiltZV = 0, wave = 0, full = 1, fullTo = 1, gulp = 0, dip = 0, first = true, rain = 0;
   const dir = new THREE.Vector3(0, 0, -1), at = new THREE.Vector3(), D = new THREE.Vector3(), Q = new THREE.Quaternion(), tip = new THREE.Vector3(), up = U.uUp.value;
 
   function place(dt, camera) {
     const v = tan(camera.fov * PI / 360), h = v * camera.aspect; // the same place in the picture for every shape of window
-const px = dir.x / max(-dir.z, 0.2), py = dir.y / max(-dir.z, 0.2); dip += (smooth(0.12, 0.42, px) * smooth(-0.06, -0.26, py) - dip) * (1 - exp(-dt * 7)); // out of the way when the player aims at its corner
-    at.set(0.285 * min(h / 0.829, 1.25) + 0.02 * dip, -0.202 - (v - 0.466) * 0.32 - 0.07 * dip, -0.48); D.copy(dir).multiplyScalar(12).sub(at).normalize();
+const px = hand * dir.x / max(-dir.z, 0.2), py = dir.y / max(-dir.z, 0.2); dip += (smooth(0.12, 0.42, px) * smooth(-0.06, -0.26, py) - dip) * (1 - exp(-dt * 7)); // out of the way when the player aims at its corner
+    at.set(hand * (0.285 * min(h / 0.829, 1.25) + 0.02 * dip), -0.202 - (v - 0.466) * 0.32 - 0.07 * dip, -0.48); D.copy(dir).multiplyScalar(12).sub(at).normalize();
     const y = atan2(-D.x, -D.z), p = asin(clamp(D.y, -1, 1)), w = 17; if (first) { yaw = y; pitch = p; first = false; }
     for (let left = min(dt, 0.1); left > 1e-6; left -= 1 / 120) { const s = min(left, 1 / 120); // springs
       yawV += ((y - yaw) * w * w - yawV * 2 * w * 0.9) * s; yaw += yawV * s; pitchV += ((p - pitch) * w * w - pitchV * 2 * w * 0.9) * s; pitch += pitchV * s;
       kickV += (-kick * 420 - kickV * 24) * s; kick += kickV * s; noseV += (-nose * 900 - noseV * 22) * s; nose += noseV * s;
       const ax = clamp(yawV * 0.10, -0.5, 0.5), az = clamp(pitchV * 0.12 - kickV * 0.10, -0.6, 0.6); tiltXV += ((ax - tiltX) * 130 - tiltXV * 3.4) * s; tiltX += tiltXV * s; tiltZV += ((az - tiltZ) * 110 - tiltZV * 3.2) * s; tiltZ += tiltZV * s; }
     wave = min(1.4, wave * exp(-dt * 2.6) + (abs(yawV) + abs(pitchV)) * dt * 0.8);
-    const bob = calm ? 0 : 1; gun.position.set(at.x + sin(now * 0.9) * 0.0016 * bob - yawV * 0.0035, at.y + sin(now * 1.7) * 0.0022 * bob - pitchV * 0.003, at.z); gun.rotation.set(pitch + kick * 0.9, yaw, clamp(yawV * 0.035, -0.16, 0.16) + kick * 0.25);
+    const bob = calm ? 0 : 1; gun.position.set(at.x + sin(now * 0.9) * 0.0016 * bob - yawV * 0.0035, at.y + sin(now * 1.7) * 0.0022 * bob - pitchV * 0.003, at.z); gun.rotation.set(pitch + kick * 0.9, yaw, clamp(yawV * 0.035, -0.16, 0.16) + kick * 0.25 * hand);
     gun.translateZ(kick); uNose.value.set(1 + nose * 0.55, 1 - nose); gun.updateMatrix();
     let low = 0; for (const q of TOPS) { tip.copy(q).applyMatrix4(gun.matrix); low = min(low, SIGHT * tip.z - tip.y); } gun.position.y += low; gun.updateMatrix(); // never higher in the picture than the feet of the jellies
   }
   function update(dt, time, camera) {
-    now += dt; uTime.value = now; place(dt, camera); const k = 1 - exp(-dt * 7); uPaint.value.lerp(wish, k); full += (fullTo - full) * (1 - exp(-dt * 5)); gulp *= exp(-dt * 7);
+    now += dt; uTime.value = now; place(dt, camera); const k = 1 - exp(-dt * 7); uPaint.value.lerp(wish, k); uRain.value += (rain - uRain.value) * k; if (!rain && uRain.value < 0.01) uRain.value = 0; halo.visible = uRain.value > 0; uSize.value = 0.115 + (calm ? 0 : 0.012 * sin(now * 4)); full += (fullTo - full) * (1 - exp(-dt * 5)); gulp *= exp(-dt * 7);
     gun.updateWorldMatrix(true, true); Q.setFromRotationMatrix(gun.matrixWorld).invert(); up.set(0, 1, 0).applyQuaternion(Q); up.x += tiltX * 0.9; up.z += tiltZ; up.normalize();
     U.uLevel.value = mix(-0.047, 0.027, clamp(full, 0, 1)) - gulp * 0.009; U.uWave.value = wave; camera.getWorldPosition(U.uEye.value); liquid.worldToLocal(U.uEye.value); puff.visible = now < puffUntil;
   }
   function fire() {
     kickV += calm ? 0.45 : 1.05; noseV += calm ? 3 : 8.5; gulp = 1; wave = min(1.4, wave + 0.75); tiltZV += 1.1;
     tip.set(0, 0, TIP).applyMatrix4(gun.matrix); D.set(0, 0, -1).applyQuaternion(gun.quaternion);
-    for (let i = calm ? 6 : 17; i > 0; i--) { const fog = i <= (calm ? 2 : 6), v = fog ? rand(0.5, 1.7) : rand(0.6, 2.2), w = fog ? 0.35 : 0.75, life = fog ? rand(0.16, 0.3) : rand(0.22, 0.45); data.set([tip.x, tip.y, tip.z, now, D.x * v + rand(-w, w), D.y * v + rand(-w, w) + (fog ? 0 : 0.3), D.z * v + rand(-w, w) * 0.5, life, fog ? rand(0.03, 0.055) : rand(0.0025, 0.0085), fog ? 1 : 0, random(), 0], nextPuff * FL); nextPuff = (nextPuff + 1) % COUNT; }
+    for (let i = calm ? 6 : 17; i > 0; i--) { const fog = i <= (calm ? 2 : 6), v = fog ? rand(0.5, 1.7) : rand(0.6, 2.2), w = fog ? 0.35 : 0.75, life = fog ? rand(0.16, 0.3) : rand(0.22, 0.45); data.set([tip.x, tip.y, tip.z, now, D.x * v + rand(-w, w), D.y * v + rand(-w, w) + (fog ? 0 : 0.3), D.z * v + rand(-w, w) * 0.5, life, fog ? rand(0.03, 0.055) : rand(0.0025, 0.0085), fog ? 1 : 0, random(), rain ? 0.001 + random() * 0.998 : 0], nextPuff * FL); nextPuff = (nextPuff + 1) % COUNT; }
     buffer.needsUpdate = true; puffUntil = now + 0.5;
   }
   const muzzle = out => { gun.updateWorldMatrix(true, false); return out.set(0, 0, NOSE + (TIP - NOSE) * uNose.value.y).applyMatrix4(gun.matrixWorld); };
-  return { group, update, aim: d => { if (d.lengthSq() > 1e-6) dir.copy(d).normalize(); }, fire, paint: c => { wish.set(c); { const r = wish.r ** 1.5, g = wish.g ** 1.5, b = wish.b ** 1.5; wish.setRGB(r, g * (1 - 0.3 * min(r, g) * (1 - b)), b); } wave = min(1.4, wave + 0.3); }, level: v => { fullTo = clamp(v, 0, 1); }, muzzle };
+  return { group, update, aim: d => { if (d.lengthSq() > 1e-6) dir.copy(d).normalize(); }, fire, paint: c => { wish.set(c); wish.setRGB(wish.r ** 1.4, wish.g ** 1.32, wish.b ** 1.4); wave = min(1.4, wave + 0.3); }, rainbow: on => { rain = on ? 1 : 0; wave = min(1.4, wave + 0.6); }, level: v => { fullTo = clamp(v, 0, 1); }, muzzle };
 }
