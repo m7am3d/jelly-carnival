@@ -1,10 +1,10 @@
 // The rules of one 60 second round: who pops up where, what a shot hits, points. No drawing here; step() and fire() return what happened.
 import { SPOTS, LANES, COLOURS, EYE } from './stage.js';
-export const SECONDS = 60, RUSH = 10, HOLD = 0.5; // HOLD: how long the + rests on a jelly before Automatic fires
+export const SECONDS = 60, RUSH = 10; // hold: how long the + rests on a jelly before Automatic fires; pull: how near the hand must come for the + to slide onto a jelly, in half screen heights
 export const LEVELS = { // most at once, seconds they stay, seconds between arrivals, how fast balloons fly, how generous the aim is
-  easy: { most: 3, stay: 5.2, gap: 1.0, fly: 2.1, help: 1.75, cheeky: 0, stars: [300, 900, 1700] },
-  normal: { most: 4, stay: 3.6, gap: 0.75, fly: 3.0, help: 1.4, cheeky: 0.2, stars: [500, 1300, 2400] },
-  fast: { most: 5, stay: 2.5, gap: 0.55, fly: 4.2, help: 1.15, cheeky: 0.3, stars: [500, 1400, 2800] }
+  easy: { most: 3, stay: 5.2, gap: 1.0, fly: 2.1, help: 1.75, hold: 0.32, pull: 0.42, cheeky: 0, stars: [300, 900, 1700] },
+  normal: { most: 4, stay: 3.6, gap: 0.75, fly: 3.0, help: 1.4, hold: 0.36, pull: 0.32, cheeky: 0.2, stars: [500, 1300, 2400] },
+  fast: { most: 5, stay: 2.5, gap: 0.55, fly: 4.2, help: 1.15, hold: 0.4, pull: 0.22, cheeky: 0.3, stars: [500, 1400, 2800] }
 };
 const KINDS = Object.keys(COLOURS), sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], size = a => Math.sqrt(dot(a, a));
 const back = t => { const u = t - 1; return 1 + 2.4 * u * u * u + 1.4 * u * u; }; // comes up a little too far and settles
@@ -52,12 +52,13 @@ export class Round {
     return E;
   }
   middle(j) { return [j.p[0], j.p[1] + j.r * 0.85, j.p[2]]; }
+  open(j) { return j.on && !j.caught && j.state !== 'laugh' && j.state !== 'fall' && j.up >= 0.45; }
   // the jelly the + is on (or nearly on): the closest one to the line of aim, measured in its own size
   under(from, dir, help = this.L.help) {
-    let best = null, least = 1; for (const j of this.all) { if (!j.on || j.caught || j.state === 'laugh' || j.state === 'fall' || j.up < 0.45) continue; const v = sub(this.middle(j), from), along = dot(v, dir); if (along < 1) continue; const off = size([v[0] - dir[0] * along, v[1] - dir[1] * along, v[2] - dir[2] * along]), k = off / (j.r * help + along * 0.006); if (k < least) { least = k; best = j; } } return best;
+    let best = null, least = 1; for (const j of this.all) { if (!this.open(j)) continue; const v = sub(this.middle(j), from), along = dot(v, dir); if (along < 1) continue; const off = size([v[0] - dir[0] * along, v[1] - dir[1] * along, v[2] - dir[2] * along]), k = off / (j.r * help + along * 0.006); if (k < least) { least = k; best = j; } } return best;
   }
   hold(j, dt) { // Automatic: fills while the + stays on one jelly; true = fire now
-    if (j && j === this.target) this.held += dt / HOLD; else { this.held = j && this.target && this.held > 0 ? Math.min(this.held * 0.3, 0.3) : 0; this.target = j; } if (!j) this.held = 0; if (this.held < 1) return false; this.held = 0; return true;
+    if (j && j === this.target) this.held += dt / this.L.hold; else { this.held = j && this.target && this.held > 0 ? Math.min(this.held * 0.3, 0.3) : 0; this.target = j; } if (!j) this.held = 0; if (this.held < 1) return false; this.held = 0; return true;
   }
   fire(j) { this.shots++; if (j) j.caught++; }
   land(j) { // the ball of paint arrives: on a jelly, or (null) on something else

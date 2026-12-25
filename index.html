@@ -48,7 +48,7 @@ details{margin-top:12px;background:var(--deep);border-radius:13px;padding:0 14px
 @media(prefers-reduced-motion:reduce){.points{animation:fade .9s forwards}@keyframes fade{from{opacity:1;translate:-50% -80%}to{opacity:0;translate:-50% -80%}}#score b.up{animation:none}}
 </style>
 <!-- every file carries the version, so old and new copies never mix: raise it everywhere on this page with each update -->
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js","./stage.js":"./stage.js?v=1.0.0","./hands.js":"./hands.js?v=1.0.0","./play.js":"./play.js?v=1.0.0","./carnival.js":"./carnival.js?v=1.0.0","./post.js":"./post.js?v=1.0.0","./jelly.js":"./jelly.js?v=1.0.0","./blaster.js":"./blaster.js?v=1.0.0","./paint.js":"./paint.js?v=1.0.0","./assets/sounds.js":"./assets/sounds.js?v=1.0.0","./assets/music.js":"./assets/music.js?v=1.0.0"}}</script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js","./stage.js":"./stage.js?v=1.1.0","./hands.js":"./hands.js?v=1.1.0","./play.js":"./play.js?v=1.1.0","./carnival.js":"./carnival.js?v=1.1.0","./post.js":"./post.js?v=1.1.0","./jelly.js":"./jelly.js?v=1.1.0","./blaster.js":"./blaster.js?v=1.1.0","./paint.js":"./paint.js?v=1.1.0","./assets/sounds.js":"./assets/sounds.js?v=1.1.0","./assets/music.js":"./assets/music.js?v=1.1.0"}}</script>
 </head>
 <body>
 <canvas id="view" aria-label="A carnival with jelly monsters"></canvas>
@@ -84,6 +84,6 @@ async function mend(text) {
 }
 addEventListener('error', () => { if (!window.jelly) mend('Part of the game did not load. Reload the page.'); }); // damaged code counts as an error of the page, not of the script tag
 </script>
-<script type="module" src="game.js?v=1.0.0" onerror="mend('Part of the game did not load. Reload the page.')"></script>
+<script type="module" src="game.js?v=1.1.0" onerror="mend('Part of the game did not load. Reload the page.')"></script>
 </body>
 </html>

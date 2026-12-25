@@ -58,14 +58,21 @@ function engine() { put('found', !hands.seen ? 'Looking for your hand' : hands.s
 
 /* ---------- jellies ---------- */
 function show(j) { const o = jellies[j.slot]; o.reset(j.golden ? 'golden' : j.colour, j.seed); o.clean?.(); o.balloon?.(!!j.lane, S.PAINTS[j.seed % 6]); o.group.scale.setScalar(j.r); o.set({ mood: j.golden ? 'wow' : 'happy', wave: j.lane ? 0 : Math.random() < 0.5 ? 1 : 0, hold: !!j.lane, look: null }); if (j.spot) o.push(0, 0.8, 0); }
+/* ---------- the magnet: with the camera the + slides onto a jelly when the hand comes near it ---------- */
+let lock = null, pull = 0; const raw = { x: 0, y: 0 };
+function magnet(dt) { // raw = where the hand points; aim = where the + is
+  let best = null, least = round && input === 'camera' && mode === 'play' ? round.L.pull : 0, bx = 0, by = 0; const reach = least; if (reach) for (const j of round.all) { if (!round.open(j)) continue; seen.set(...round.middle(j)); const size = j.r / (seen.distanceTo(camera.position) * Math.tan(camera.fov * Math.PI / 360)); seen.project(camera); const x = seen.x / 0.95, y = seen.y / 0.93; let d = Math.max(0, Math.hypot((x - raw.x) * camera.aspect, y - raw.y) - size * 0.6); if (j === lock) d *= 0.6; if (d < least) { least = d; best = j; bx = x; by = y; } }
+  lock = best; pull = best ? 1 - THREE.MathUtils.smoothstep(least, reach * 0.6, reach) : 0; const k = ease(best ? 20 : 45, dt); aim.x += (raw.x + (bx - raw.x) * pull - aim.x) * k; aim.y += (raw.y + (by - raw.y) * pull - aim.y) * k; hands.eager = pull > 0.5;
+}
+const target = () => pull > 0.5 ? lock : round.under(camera.position.toArray(), dir.toArray());
 const look = V();
 function pose(dt) { look.copy(dir).multiplyScalar(9).add(camera.position); for (const j of round ? round.all : []) { const o = jellies[j.slot]; o.group.visible = j.on; if (!j.on) continue; o.group.position.set(...j.p); o.group.rotation.y = Math.atan2(camera.position.x - j.p[0], camera.position.z - j.p[2]) * 0.85; o.update(dt, T, camera); } }
 
 /* ---------- shooting ---------- */
 const colour = () => S.PAINTS[colourAt % S.PAINTS.length], CLASH = { yellow: 0, pink: 1, blue: 2, green: 3, orange: 4, purple: 5, golden: 0 }, muzzle = V(), away = V(), local = V();
 function shoot(at) { // at = where the + was when the hand began to close
-  if (mode !== 'play' || cool > 0 || round.over) return; cool = 0.2; if (at) { aim.x = at.x; aim.y = at.y; line(); }
-  const from = camera.position.toArray(), d = dir.toArray(), j = round.under(from, d); if (j && CLASH[j.golden ? 'golden' : j.colour] === colourAt % 6) { colourAt++; blaster.paint(colour()); } const c = colour(); // paint in the jelly's own colour would hardly show
+  if (mode !== 'play' || cool > 0 || round.over) return; cool = 0.2; if (at) { raw.x = at.x; raw.y = at.y; magnet(1); line(); }
+  const j = target(); if (j && CLASH[j.golden ? 'golden' : j.colour] === colourAt % 6) { colourAt++; blaster.paint(colour()); } const c = colour(); // paint in the jelly's own colour would hardly show
   round.fire(j); blaster.aim(local.copy(dir).applyQuaternion(camera.quaternion.clone().invert())); blaster.fire(); blaster.muzzle(muzzle); sound('shoot', 0.4); $('aim').classList.add('shot'); setTimeout(() => $('aim').classList.remove('shot'), 70);
   if (j) { const id = j.seed; const goal = () => V(...round.middle(j)); const way = muzzle.distanceTo(goal()); const mine = round; paint.shoot({ from: muzzle.clone(), to: goal, colour: c, time: 0.1 + way / 75, size: 0.9, onLand: () => { if (mine !== round || j.seed !== id) return; landed(j, c); } }); return; }
   const wall = carnival.hit(camera.position, dir), end = wall ? wall.p.clone() : camera.position.clone().addScaledVector(dir, 45), mine = round; paint.shoot({ from: muzzle.clone(), to: end, colour: c, time: 0.1 + muzzle.distanceTo(end) / 75, size: 0.9, onLand: () => { if (mine !== round) return; round.land(null); if (!wall) return; paint.splash({ p: wall.p, n: wall.n, colour: c, size: 0.55, power: 0.6 }); paint.mark({ p: wall.p, n: wall.n, colour: c, size: 0.55 }); sound('splat_wall', 0.4 * near(end.toArray()), { pan: side(end.toArray()) }); } });
@@ -89,7 +96,8 @@ function ready(wait) { mode = 'ready'; heldFor = 0; pause = T + wait; round = nu
 function coach(dt) { // the start is the first practice: open hand up, then close it (or hold it still for Automatic)
   const who = comp ? `${player()}, ` : '', a = t => who ? who + t[0].toLowerCase() + t.slice(1) : t; if (T < pause) return teach(comp && comp.turn ? `${player()}, your turn` : 'Get ready', ''); if (input === 'mouse') return teach(a('Click to start'), fire === 'close' ? 'Move the + with the mouse and click to fire.' : 'Move the + with the mouse. Keep it on a jelly and it fires by itself.');
   if (!hands.seen) { heldFor = 0; return teach(a('Hold up your open hand'), 'About 1 to 2 metres from the camera, palm forward, only one player in the picture.'); }
-  if (fire === 'auto') { heldFor = hands.steady ? heldFor + dt : 0; teach(a('Hold your hand still'), 'The + follows it. Keep the + on a jelly and it fires by itself.'); if (heldFor > 0.9) count(); } else if (T - hands.sinceT > 0.6) teach(a('Close your hand to start'), 'That is also how you fire. Open it again for the next shot.'); else teach(a('Good, there is your hand'), '');
+  if (hands.size > 0.4) { heldFor = 0; return teach(a('Move back a little'), 'Your hand is very close to the camera, so it has little room to move.'); } if (hands.size < 0.05) { heldFor = 0; return teach(a('Come a little closer'), 'The camera sees your hand very small.'); }
+  if (fire === 'auto') { heldFor = hands.steady ? heldFor + dt : 0; teach(a('Hold your hand still'), 'Then move it near a jelly: the + slides onto it and fires by itself.'); if (heldFor > 0.9) count(); } else if (T - hands.sinceT > 0.6) teach(a('Close your hand to start'), 'That is also how you fire. Open it again for the next shot.'); else teach(a('Good, there is your hand'), '');
 }
 function count() { hands.centre(); hands.follow = true; mode = 'count'; countT = 3.6; lastBeep = 0; bodyClass('playing'); $('coach').hidden = true; round = new Round(level, jellies.length); for (const k in shown) delete shown[k]; hud(); colourAt = comp ? comp.turn : 0; blaster.paint(colour()); if (wantTune !== 'menu') tune('menu'); }
 function finish() {
@@ -107,7 +115,7 @@ function toMenu() { wipe(); hands.stop(); comp = null; round = null; endT = 0; m
 /* ---------- controls ---------- */
 const pick = (kind, v) => document.querySelectorAll(`[data-${kind}]`).forEach(b => b.setAttribute('aria-pressed', b.dataset[kind] === String(v)));
 const setLevel = v => { level = LEVELS[v] ? v : 'easy'; store.set('jelly-level', level); pick('level', level); }, setPlayers = n => { players = clamp(+n || 1, 1, 5); store.set('jelly-players', players); pick('players', players); };
-const setFire = v => { fire = v === 'auto' ? 'auto' : 'close'; store.set('jelly-fire', fire); pick('fire', fire); $('how').textContent = fire === 'close' ? 'Close your hand to fire. Open it again for the next shot.' : 'Keep the + on a jelly and it fires by itself. Best for small children.'; };
+const setFire = v => { fire = v === 'close' ? 'close' : 'auto'; store.set('jelly-shoot', fire); pick('fire', fire); $('how').textContent = fire === 'close' ? 'Close your hand to fire. Open it again for the next shot.' : 'Move the + near a jelly and it fires by itself. Closing your hand fires too.'; };
 const setTune = off => { noTune = off; store.set('jelly-tune', off ? 'off' : 'on'); $('tune').textContent = off ? 'Music on' : 'Music off'; tuneOut?.gain.setTargetAtTime(off ? 0 : 1, ac.currentTime, 0.05); };
 for (const [kind, set] of [['fire', setFire], ['level', setLevel], ['players', setPlayers]]) document.querySelectorAll(`[data-${kind}]`).forEach(b => b.onclick = () => { audio(); set(b.dataset[kind]); });
 const fullScreen = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.().catch(e => { console.warn('Full screen refused: ' + e.message); $('full').textContent = 'Not allowed, click again'; setTimeout(() => { if (!document.fullscreenElement) $('full').textContent = 'Full screen'; }, 2500); }); };
@@ -119,7 +127,7 @@ $('camBtn').onclick = async () => {
   b.disabled = false;
 };
 $('keyBtn').onclick = () => { audio(); hands.stop(); start('mouse'); }; $('again').onclick = async () => { if (input === 'camera') { $('end').hidden = true; $('menu').hidden = false; $('camBtn').click(); } else start(input); }; $('back').onclick = $('quit').onclick = toMenu;
-hands.onFire = at => { if (mode === 'ready' && fire === 'close' && T > pause && T - hands.sinceT > 0.5) count(); else if (fire === 'close') shoot(at); };
+hands.onFire = at => { if (mode === 'ready' && T > pause && T - hands.sinceT > 0.5) count(); else shoot(at); };
 const click = () => { if (input !== 'mouse') return; if (mode === 'ready' && T > pause) count(); else if (fire === 'close') shoot(); };
 addEventListener('pointermove', e => { mouse.x = e.clientX / innerWidth * 2 - 1; mouse.y = 1 - e.clientY / innerHeight * 2; }); $('view').addEventListener('pointerdown', e => { mouse.x = e.clientX / innerWidth * 2 - 1; mouse.y = 1 - e.clientY / innerHeight * 2; if (input === 'mouse') Object.assign(aim, mouse), line(); click(); });
 addEventListener('keydown', e => { if (e.metaKey || e.ctrlKey || e.repeat) return; if (e.code === 'KeyF') fullScreen(); if (e.code === 'KeyM') setTune(!noTune); if (e.code === 'Space' && (mode === 'ready' || mode === 'play')) { e.preventDefault(); click(); } if (e.code === 'Escape' && mode !== 'menu') toMenu(); });
@@ -128,13 +136,13 @@ addEventListener('keydown', e => { if (e.metaKey || e.ctrlKey || e.repeat) retur
 function line() { dir.set(aim.x * 0.95, aim.y * 0.93, 0.5).unproject(camera).sub(camera.position).normalize(); }
 function step(dt) {
   T += dt; cool -= dt; if (hands.seen && !hands.was) hands.sinceT = T; hands.was = hands.seen;
-  const goal = input === 'camera' ? hands.aim : mouse; if (mode !== 'menu') { const k = input === 'camera' ? 1 : ease(40, dt); aim.x += (goal.x - aim.x) * k; aim.y += (goal.y - aim.y) * k; } else { aim.x = Math.sin(T * 0.5) * 0.4; aim.y = Math.sin(T * 0.37) * 0.25; }
+  const goal = input === 'camera' ? hands.aim : mouse; raw.x = goal.x; raw.y = goal.y; if (mode !== 'menu') magnet(dt); else { aim.x = Math.sin(T * 0.5) * 0.4; aim.y = Math.sin(T * 0.37) * 0.25; }
   shake *= Math.exp(-dt * 9); camera.position.set(eye.x + (calm ? 0 : aim.x * 0.1 + Math.sin(T * 61) * shake * 0.012), eye.y + (calm ? 0 : Math.sin(T * 0.9) * 0.015 + Math.sin(T * 83) * shake * 0.012), eye.z); camera.lookAt(S.LOOK[0] + aim.x * 0.35, S.LOOK[1] + aim.y * 0.2, S.LOOK[2]); camera.updateMatrixWorld(); line();
   if (mode === 'ready') coach(dt);
   if (mode === 'count') { countT -= dt; const n = Math.ceil(countT - 0.6); if (n !== lastBeep && n <= 3) { lastBeep = n; if (n > 0) { say(String(n), '', 0.95); note(523, 0.4, 0.4); } } if (countT <= 0.6) { mode = 'play'; round.t = 0; say('Splash them!', '', 1.2); note(1047, 0.9, 0.45); tune('play'); } }
   if (mode === 'play') {
     for (const e of round.step(dt)) happen(e); if (mode === 'play' && round.left < RUSH && wantTune === 'play') { tune('rush'); say('10 seconds', '', 1); }
-    const j = round.under(camera.position.toArray(), dir.toArray()), ok = input === 'mouse' || hands.seen; $('aim').classList.toggle('on', !!j); let f = 0; if (fire === 'auto' && mode === 'play') { if (round.hold(ok && cool <= 0 ? j : null, dt)) shoot(); f = round.held; } $('aim').querySelector('.ring').style.strokeDashoffset = 264 * (1 - f);
+    const j = target(), ok = input === 'mouse' || hands.near; $('aim').classList.toggle('on', !!j); let f = 0; if (fire === 'auto' && mode === 'play') { if (round.hold(ok && cool <= 0 ? j : null, dt)) shoot(); f = round.held; } $('aim').querySelector('.ring').style.strokeDashoffset = 264 * (1 - f);
     lostFor = ok ? 0 : lostFor + dt; $('aim').classList.toggle('lost', !ok); if (lostFor > 1.2 && T > sayT) say('Show your open hand', 'Hold it up where the camera can see it.', 0.8); hud();
   } else if (mode === 'over' && round) { for (const e of round.step(dt)) happen(e); if (endT && T > endT) results(); }
   $('aim').style.transform = `translate(${(aim.x * 0.95 + 1) / 2 * size[0]}px,${(1 - aim.y * 0.93) / 2 * size[1]}px)`; if (sayT && T > sayT) { $('call').classList.remove('on'); sayT = 0; }
@@ -147,7 +155,7 @@ function step(dt) {
   const [car, pos, jel, bla, pai] = await Promise.all(['./carnival.js', './post.js', './jelly.js', './blaster.js', './paint.js'].map(f => import(f))); bar(0.1);
   carnival = await car.makeCarnival(renderer, p => bar(0.1 + p * 0.6)); scene.add(carnival.group); scene.background = carnival.background ?? null; scene.environment = carnival.environment ?? null; if (carnival.fog) scene.fog = carnival.fog; const kinds = Object.keys(S.COLOURS);
   jellies = Array.from({ length: 12 }, (_, i) => jel.makeJelly({ colour: kinds[i % 6], seed: i })); for (const o of jellies) scene.add(o.group); bar(0.85); blaster = bla.makeBlaster({ renderer, calm }); camera.add(blaster.group); paint = pai.makePaint({ scene, camera, renderer, calm, hit: carnival.hit }); post = pos.makePost(renderer, scene, camera); fit(); renderer.compile(scene, camera); bar(1); await new Promise(r => setTimeout(r));
-  setFire(store.get('jelly-fire')); setLevel(store.get('jelly-level')); setPlayers(store.get('jelly-players')); setTune(noTune); toMenu(); step(1 / 60); for (const o of jellies) o.group.visible = true; post.render(); for (const o of jellies) o.group.visible = false; $('load').hidden = true; try { sessionStorage.removeItem('jelly-mend'); } catch {}
+  setFire(store.get('jelly-shoot')); setLevel(store.get('jelly-level')); setPlayers(store.get('jelly-players')); setTune(noTune); toMenu(); step(1 / 60); for (const o of jellies) o.group.visible = true; post.render(); for (const o of jellies) o.group.visible = false; $('load').hidden = true; try { sessionStorage.removeItem('jelly-mend'); } catch {}
   let before = performance.now(); Object.assign(window.jelly, { hands, step, start, count, finish, toMenu, setLevel, setFire, setPlayers, shoot, post, renderer, scene, camera, takes, tunes, heard, mouse, aim, paint, carnival, blaster, jellies, S, THREE });
   Object.defineProperty(window.jelly, 'state', { get: () => ({ mode, T, round, comp, input, level, fire, players, quality, ratio, wantTune, ac }) });
   renderer.setAnimationLoop(t => { fit(); const dt = Math.min(0.05, (t - before) / 1000); before = t; hands.tick(dt); if (dt > 0 && !window.jelly.frozen) { step(dt); pace(dt); post.render(); } });
